@@ -1,63 +1,108 @@
-# Monday Coffee - Market Expansion Analysis (SQL)
+# Market Expansion Analysis 
+**Given sales data from multiple cities, which cities should we open our next stores in?**
 
-## What this project is
+My first instinct was "wherever we're already selling the most" - but that's kind of lazy and not optimal, alot more things has to be considered. A city can look good just because it's had a head start, not because it's actually a good market to be in.
 
-This is a SQL project I built around a fictional coffee brand called Monday Coffee, using their sales data to figure out a real business question - which cities should they open their next stores in.
+## The database
 
-The data has 4 tables - city (population, rent, rank), customers, products, and sales (10,388 transactions from ~497 customers across 14 Indian cities). Nothing fancy, just realistic retail data that you can actually ask business questions of.
+Four tables, nothing crazy - just enough to actually connect sales to a place and a person.
 
-I did this mainly to practice writing SQL that answers an actual business problem instead of just running random SELECT statements on a dataset. Also wanted something I could talk through in a PM/analyst interview without just reciting a tutorial.
+| Table | What's in it | Rows |
+|---|---|---|
+| `city` | city name, population, estimated commercial rent, an internal city rank | 14 |
+| `customers` | customer name + which city they belong to | 497 |
+| `products` | product name + price | 28 |
+| `sales` | every individual transaction - date, product, customer, amount, rating | 10,388 |
 
-Database is available in both SQLite (`monday_coffee.db`, just open and query) and PostgreSQL (schema + queries adapted separately since Postgres is stricter about some things, like rounding floats).
+`sales` connects to `customers` through `customer_id`, and `customers` connects to `city` through `city_id`.
 
-## The approach
+![schema](schema_diagram.png)
 
-I broke it down into 7 questions, going from basic to more layered:
+## How I approached it
 
-**1. Which cities bring in the most revenue and orders**
-Straightforward join across sales -> customers -> city, grouped by city. Pune came out on top with the most orders and revenue (~12.6L), followed by Chennai, Bangalore, Jaipur, Delhi. Average order value was pretty flat across all cities (₹575-600), which tells you the revenue gap between cities is mostly about how many orders are happening, not people spending differently per order.
+I split it into 7 questions and built up from "obvious" to "actually useful." Each one adds a layer to the previous one.
 
-**2. Customers per million population (market penetration)**
-This is where it gets interesting - a city can have decent revenue just because there are more customers there today, not because it's actually a good market. So I looked at customers acquired per million population to see which cities are already saturated vs which ones are barely tapped.
+### 1. Who's already winning (revenue and order by city)
 
-Jaipur, Kanpur and Nagpur have the highest penetration relative to their size - basically already well covered. Mumbai and Delhi have massive populations (2 crore+ and 3.1 crore) but very low penetration (1.3 and 2.2 per million) - meaning there's a lot of room to grow there that hasn't been touched yet.
+Just joining sales → customers → city and grouping by city name. 
 
-**3. Revenue per customer + rent-to-revenue ratio**
-This tells you two things - how much a typical customer in that city is actually worth, and how affordable a new store would be relative to what the market already generates.
-Pune, Chennai and Bangalore customers spend roughly double what Delhi/Jaipur customers spend, and rent is cheap relative to revenue in those cities. Mumbai's rent eats up a much bigger chunk of revenue (13%+) compared to others (1-3%), so it's a costlier bet even with the population advantage.
+| City | Orders | Revenue (₹) | Avg Order Value |
+|---|---|---|---|
+| Pune | 2,135 | 12,58,290 | 589.4 |
+| Chennai | 1,601 | 9,44,120 | 589.7 |
+| Bangalore | 1,464 | 8,60,110 | 587.5 |
+| Jaipur | 1,377 | 8,03,450 | 583.5 |
+| Delhi | 1,305 | 7,50,420 | 575.0 |
 
-**4. Top 3 products per city**
-Used a window function (RANK) partitioned by city to find best sellers. Cold Brew Coffee Pack and Coffee Beans (500g) are the top 2 almost everywhere - so that's a safe default assortment for any new store. The #3 product varies a bit by city (gift hampers in some, tote bags in Chennai, espresso in Delhi) which could matter for local inventory decisions.
+Pune's on top by a good margin, and honestly the average order value barely moves city to city (roughly ₹550-610 everywhere). 
+Learning: The avg order value gap is not big and it mostly happening because of higher order count especially in pune.
+That why we should look at number of customers/orders, not spending
 
-**5. Average rating by city**
-Just a sanity check - if a city has good demand but bad ratings, that's a red flag before scaling up there. Nothing too alarming showed up here across cities.
+### 2. market penetration
 
-**6. The actual scoring model**
-This is the main part. I combined 4 factors into one ranking using RANK() on each metric and adding the ranks together (lower total = better opportunity):
-- revenue per customer (higher = better)
-- population size (higher = better)
-- rent-to-revenue ratio (lower = better, more affordable)
-- customers per million (lower = better, more room to grow)
+This was the one that changed my thinking the most. I looked at customers per million people in each city, basically asking "of all the people who could be buying from us here, how many actually are?"
 
-Used CTEs to keep it readable instead of one giant nested query.
+| City | Population | Current Customers | Customers per Million |
+|---|---|---|---|
+| Jaipur | 40,00,000 | 69 | 17.25 |
+| Kanpur | 31,00,000 | 35 | 11.29 |
+| Pune | 75,00,000 | 52 | 6.93 |
+| Chennai | 1,11,00,000 | 42 | 3.78 |
+| Bangalore | 1,23,00,000 | 39 | 3.17 |
+| Delhi | 3,10,00,000 | 68 | 2.19 |
+| Mumbai | 2,04,00,000 | 27 | 1.32 |
 
-**7. Final shortlist**
-Just pulled the top 5 from the scoring query above as a clean, presentable answer to "so which cities do we open in."
+Jaipur already has a good number of customers compared to its population, so there isn't as much room to grow. Delhi and Mumbai are the opposite—they have huge populations but relatively few customers. That suggests there's still a lot of potential in those cities, even though Pune currently generates the most revenue.
 
-## What I found
+### 3. Who's actually worth the most - revenue per customer & rent affordability
 
-Based on the opportunity score, the ranking came out like this:
+Revenue per customer tells you how valuable an average customer is in that city. Rent-to-revenue ratio tells you how much a new store would cost relative to what that market is already generating - basically a rough affordability check.
 
-1. Delhi - biggest untapped population, still low penetration, rent is affordable relative to revenue. Basically the single biggest opportunity sitting there unused.
-2. Chennai - already strong revenue per customer, low risk, proven demand
-3. Bangalore - same story as Chennai, solid unit economics
-4. Pune - technically the current #1 city by revenue, but it scored a bit lower on opportunity because it's already fairly saturated. Makes more sense to add more stores there (densify) rather than treat it as a "new" opportunity
-5. Mumbai - huge population and whitespace, but rent eats too much of the revenue right now, so it needs more scrutiny before committing money there
+| City | Revenue/Customer (₹) | Rent-to-Revenue Ratio |
+|---|---|---|
+| Pune | 24,198 | 0.012 |
+| Chennai | 22,479 | 0.018 |
+| Bangalore | 22,054 | 0.035 |
+| Delhi | 11,036 | 0.030 |
+| Mumbai | 8,704 | 0.134 |
 
-My actual recommendation: prioritize Delhi first, then Chennai and Bangalore as safer bets to double down on. Keep Pune as a flagship market but expand density rather than "discovering" it. Hold off on Hyderabad, Ahmedabad and Nagpur for now - they combine low revenue-per-customer with high rent ratios, which is the worst combination for a new store.
+Customers in Pune, Chennai and Bangalore spend much more on average than customers in Delhi. These cities also have lower rent compared to the revenue they generate. Mumbai is different because its rent is much higher relative to revenue, making it a more expensive city to expand into.
 
-## Files here
+### 4. What should even be on the shelf - top products per city
 
-- `schema.sql` / `queries.sql` - SQLite version
-- `schema_postgres.sql` / `queries_postgres.sql` - Postgres version (same logic, few syntax differences mainly around ROUND needing a numeric cast)
-- `monday_coffee.db` - the SQLite db, pre-loaded with all the data if you just want to poke around
+Used `RANK() OVER (PARTITION BY city)` to get the top 3 products per city instead of doing it manually 14 times. Cold Brew Coffee Pack and Coffee Beans (500g) show up as #1/#2 in almost every single city - so that's your safe default lineup for any new store. The #3 spot is where cities differ a bit (gift hampers in some places, tote bags in Chennai, espresso in Delhi) which is useful if you want to tailor opening inventory instead of shipping identical stock everywhere.
+
+### 5. Are people actually happy - average rating per city
+
+Quick gut check before recommending we pour money into a city - if demand's high but people are rating it 2 stars, that's a warning sign, not an opportunity. Nothing alarming came up here, ratings were fairly consistent across cities, so I didn't need to flag anyone out for quality issues.
+
+### 6. Putting it all together - the opportunity score
+
+This is really the core of the project. I took four of the metrics above and ranked every city on each one (1 = best), then just added the ranks together. Lower total = better overall opportunity.
+
+- Revenue per customer → higher is better
+- Population → higher is better (bigger market to sell into)
+- Rent-to-revenue ratio → lower is better (cheaper relative to what it earns)
+- Customers per million → lower is better (more untapped room)
+
+Built with a couple of CTEs so it stays readable instead of turning into one massive nested query.
+
+| Rank | City | Opportunity Score |
+|---|---|---|
+| 1 | Delhi | 14 |
+| 2 | Chennai | 18 |
+| 2 | Bangalore | 18 |
+| 4 | Pune | 21 |
+| 5 | Mumbai | 22 |
+
+### So what's the actual recommendation
+
+**Delhi first, then Chennai and Bangalore.**
+
+Delhi comes out on top because it has a large population, relatively few existing customers, and a good rent-to-revenue ratio. This means there's still plenty of room to grow while keeping costs reasonable. Chennai and Bangalore are the next best choices because they have strong revenue per customer and lower rent relative to revenue.
+
+Pune is currently the highest revenue-generating city, but it ranks lower in the opportunity score because it already has a relatively high customer penetration. Expanding there could still make sense, but it's more about strengthening an existing market than entering a new growth opportunity.
+
+Mumbai also has a large potential market, but its rent-to-revenue ratio is much higher than the other top cities. It could be a good option, but the higher operating cost makes it a riskier choice.
+
+On the other hand, Hyderabad, Ahmedabad and Nagpur have lower revenue per customer along with higher rent ratios. Based on this analysis, they would be lower priority for expansion.
